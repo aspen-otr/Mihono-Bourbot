@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Optional
 from sqlalchemy import *
 from sqlalchemy.orm import *
@@ -11,7 +12,7 @@ class Server(base):
     server_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     reporting_channel: Mapped[Optional[int]] = mapped_column(Integer)
     memes_channel: Mapped[Optional[int]] = mapped_column(Integer)
-    server_name: Mapped[str] = mapped_column(String)
+    server_name: Mapped[Optional[str]] = mapped_column(String)
     webhook_url: Mapped[Optional[str]] = mapped_column(String)
 
     users: Mapped[list["User"]] = relationship("User", back_populates="server", cascade="all, delete-orphan")
@@ -62,7 +63,8 @@ class Player(base):
     )
     
     server: Mapped["Server"] = relationship("Server", foreign_keys=[server_id], back_populates="players")
-    received_items: Mapped[list["ReceivedItem"]] = relationship("ReceivedItem", back_populates="player", cascade="all, delete-orphan")
+    received_items: Mapped[list["ReceivedItem"]] = relationship("ReceivedItem", foreign_keys="[ReceivedItem.receiving_slot]", back_populates="receiving_player", overlaps="sent_items,sending_player", cascade="all, delete-orphan")
+    sent_items: Mapped[list["ReceivedItem"]] = relationship("ReceivedItem", foreign_keys="[ReceivedItem.sending_slot]", back_populates="sending_player", overlaps="received_items,receiving_player", cascade="all, delete-orphan")
     bounties: Mapped[list["Bounty"]] = relationship("Bounty", back_populates="player", cascade="all, delete-orphan")
     
 class Game(base):
@@ -109,7 +111,7 @@ class Location(base):
     )
     
     game: Mapped["Game"] = relationship("Game", foreign_keys=[server_id, game_name], back_populates="locations")
-    received_items: Mapped[list["ReceivedItem"]] = relationship("ReceivedItem", back_populates="location", viewonly=True)
+    sent_items: Mapped[list["ReceivedItem"]] = relationship("ReceivedItem", back_populates="location", viewonly=True)
 
 class ReceivedItem(base):
     __tablename__ = "received_item"
@@ -119,23 +121,25 @@ class ReceivedItem(base):
     location_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     rowid: Mapped[int] = mapped_column(Integer, system=True)
     receiving_slot: Mapped[int] = mapped_column(Integer)
-    game_name: Mapped[str] = mapped_column(String)
+    receiving_game_name: Mapped[str] = mapped_column(String)
+    sending_game_name: Mapped[str] = mapped_column(String)
     item_id: Mapped[int] = mapped_column(Integer)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     
     __table_args__ = (
         ForeignKeyConstraint(["server_id", "sending_slot"], ["player.server_id", "player.slot"], ondelete="CASCADE"),
         ForeignKeyConstraint(["server_id", "receiving_slot"], ["player.server_id", "player.slot"], ondelete="CASCADE"),
-        ForeignKeyConstraint(["server_id", "game_name", "item_id"], ["item.server_id", "item.game_name", "item.item_id"], ondelete="CASCADE"),
-        ForeignKeyConstraint(["server_id", "game_name"], ["game.server_id", "game.game_name"], ondelete="CASCADE"),
-        ForeignKeyConstraint(["server_id", "game_name", "location_id"], ["location.server_id", "location.game_name", "location.location_id"], ondelete="CASCADE"),
-        Index("ix_received_item_lookup", "server_id", "game_name", "item_id")
+        ForeignKeyConstraint(["server_id", "receiving_game_name", "item_id"], ["item.server_id", "item.game_name", "item.item_id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["server_id", "receiving_game_name"], ["game.server_id", "game.game_name"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["server_id", "sending_game_name", "location_id"], ["location.server_id", "location.game_name", "location.location_id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["server_id", "sending_game_name"], ["game.server_id", "game.game_name"], ondelete="CASCADE"),
+        Index("ix_received_item_lookup", "server_id", "receiving_game_name", "item_id")
     )
     
-    sending_player: Mapped["Player"] = relationship("Player", foreign_keys=[server_id, sending_slot], back_populates="received_items")
-    receiving_player: Mapped["Player"] = relationship("Player", foreign_keys=[server_id, receiving_slot], back_populates="received_items")
-    item: Mapped["Item"] = relationship("Item", foreign_keys=[server_id, game_name, item_id], back_populates="received_items", viewonly=True)
-    location: Mapped["Location"] = relationship("Location", foreign_keys=[server_id, game_name, location_id], back_populates="received_items", viewonly=True)
+    sending_player: Mapped["Player"] = relationship("Player", foreign_keys=[server_id, sending_slot], back_populates="sent_items", overlaps="receiving_player,received_items")
+    receiving_player: Mapped["Player"] = relationship("Player", foreign_keys=[server_id, receiving_slot], back_populates="received_items", overlaps="sending_player,sent_items")
+    item: Mapped["Item"] = relationship("Item", foreign_keys=[server_id, receiving_game_name, item_id], back_populates="received_items", viewonly=True)
+    location: Mapped["Location"] = relationship("Location", foreign_keys=[server_id, sending_game_name, location_id], back_populates="sent_items", viewonly=True)
 
 class Bounty(base):
     __tablename__ = "bounty"
@@ -195,9 +199,9 @@ def get_player(server_id: int, slot: int) -> Player:
 def get_player_by_alias(server_id: int, archipelago_alias: str) -> Player:
     return session.query(Player).filter_by(server_id=server_id, archipelago_alias=archipelago_alias).first()
 
-def create_received_item(server_id: int, sending_slot: int, receiving_slot: int, game_name: str, item_id: int, location_id: int) -> ReceivedItem:
-    if not has_received_item(server_id, slot, location_id):
-        received_item = ReceivedItem(server_id=server_id, sending_slot=sending_slot, receiving_slot=receiving_slot, game_name=game_name, item_id=item_id, location_id=location_id)
+def create_received_item(server_id: int, sending_slot: int, receiving_slot: int, sending_game_name: str, receiving_game_name: str, item_id: int, location_id: int) -> ReceivedItem:
+    if not (received_item := session.get(ReceivedItem, {"server_id": server_id, "sending_slot": sending_slot, "location_id": location_id})):
+        received_item = ReceivedItem(server_id=server_id, sending_slot=sending_slot, receiving_slot=receiving_slot, sending_game_name=sending_game_name, receiving_game_name=receiving_game_name, item_id=item_id, location_id=location_id)
         session.add(received_item)
         session.commit()
     return received_item
@@ -207,7 +211,7 @@ def has_received_item(server_id: int, sending_slot: int, location_id: int) -> bo
         return True
     return False
 
-def get_game(server_id: int, game_name: int) -> Game:
+def get_game(server_id: int, game_name: str) -> Game:
     return session.get(Game, {"server_id": server_id, "game_name": game_name})
 
 def get_item(server_id: int, game_name: str, item_id: int) -> Item:

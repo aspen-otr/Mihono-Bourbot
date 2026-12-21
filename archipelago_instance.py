@@ -199,7 +199,7 @@ class ArchipelagoInstance():
                 receiving_player = database.get_player(self.server_id, int(args['receiving']))
                 item = database.get_item(self.server_id, receiving_player.game_name, int(args['item'].item))
                 location = database.get_location(self.server_id, finding_player.game_name, int(args['item'].location))
-                received_item = database.create_received_item(self.server_id, finding_player.slot, receiving_player.slot, receiving_player.game_name, item.item_id, location.location_id)
+                received_item = database.create_received_item(self.server_id, finding_player.slot, receiving_player.slot, finding_player.game_name, receiving_player.game_name, item.item_id, location.location_id)
                 database.commit()
 
                 bounties_found = ""
