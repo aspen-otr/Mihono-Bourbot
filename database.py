@@ -32,7 +32,7 @@ class User(base):
     
     _alias_objects: Mapped[list["UserAlias"]] = relationship("UserAlias", back_populates="user", cascade="all, delete-orphan")
     aliases: list[str] = association_proxy(target_collection="_alias_objects", attr="archipelago_alias",
-                                                             creator=lambda alias_text: UserAlias(archipelago_alias=alias_text))
+                                           creator=lambda alias_text: UserAlias(archipelago_alias=alias_text))
     
 class UserAlias(base):
     __tablename__ = "useralias"
@@ -96,7 +96,6 @@ class Item(base):
     bounties: Mapped[list["Bounty"]] = relationship("Bounty", back_populates="item", viewonly=True)
     received_items: Mapped[list["ReceivedItem"]] = relationship("ReceivedItem", back_populates="item", viewonly=True)
     
-
 class Location(base):
     __tablename__ = "location"
 
@@ -158,7 +157,6 @@ class Bounty(base):
     player: Mapped["Player"] = relationship("Player", foreign_keys=[server_id, slot], back_populates="bounties", overlaps="bounties")
     item: Mapped["Item"] = relationship("Item", foreign_keys=[server_id, game_name, item_id], back_populates="bounties", overlaps="player,bounties")
     
-
 def get_server(server_id: int) -> Server:
     server = session.get(Server, server_id)
     if not server:
